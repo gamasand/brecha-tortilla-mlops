@@ -16,13 +16,17 @@ brecha-tortilla-mlops/
 │   ├── calidad.json                    # Informe generado por preparar-datos
 │   ├── metricas_modelos.json           # Métricas, configuración y procedencia
 │   └── predicciones_modelos.csv        # Pronóstico y error de cada modelo por mes
+├── models/                             # Versiones locales de los pronósticos
+│   ├── actual.json                     # Último pronóstico publicado
+│   └── <id_version>.json               # Archivo de cada versión
 ├── nb/
 │   └── proyectortillas.ipynb           # Libreta del análisis original
 ├── src/brecha_tortilla_mlops/
 │   ├── cli.py                          # Comando preparar-datos
 │   ├── datos.py                        # Validación, emparejamiento y serie mensual
 │   ├── modelos.py                      # Predictores y modelos a un mes
-│   └── evaluacion.py                   # Evaluación cronológica y selección
+│   ├── evaluacion.py                   # Evaluación cronológica y selección
+│   └── pronostico.py                   # Pronóstico operativo a un mes
 └── tests/                              # Casos sintéticos y cotejo con la libreta
 ```
 
@@ -115,13 +119,27 @@ Junio de 2020 queda como dato faltante para modelar por sus 2 lugares y 26 pares
 
 El error se mide en MXN/kg. La mediana amortiguada se eligió entre los factores 0.25, 0.50 y 0.75 con la validación hasta 2023. El factor 0.50 redujo el MAE de validación un 2.7% respecto a la persistencia. Su MAE en 2024–2025 fue 5.3% mayor. La persistencia queda como pronóstico principal y la mediana se conserva como candidata para el monitoreo. La siguiente comparación usará pronósticos registrados antes de observar cada nuevo mes cerrado.
 
+## 3. Generar y versionar el pronóstico
+
+Ejecuta una simulación retrospectiva al cierre de marzo de 2026. El comando prepara en memoria la serie para ese corte y deja en su sitio los resultados de las etapas 1 y 2.
+
+```bash
+uv run --locked generar-pronostico --corte 2026-03-31 --sha256-esperado a172a7197ced61e265259e22c1e0af35d21c2b33ec1421d4a6646e9a0c7d6843
+```
+
+El mes objetivo es **abril de 2026**. El resultado esperado es **10.9000 MXN/kg** con persistencia y **10.9275 MXN/kg** con la mediana amortiguada. La serie del corte termina con observaciones del 30 de marzo y marzo aporta 54 lugares y 648 pares. Se excluyen las 756 filas de abril del cálculo.
+
+Cada corrida válida guarda los dos pronósticos y sus parámetros en `models/<id_version>.json` y actualiza `models/actual.json`. El archivo registra corte, mes objetivo, estado de los modelos, cobertura, huellas de los datos y del código, commit y estado de Git cuando están disponibles, y fecha del primer registro en UTC. Repetir con la misma entrada, código y entorno conserva el identificador y los bytes publicados. Los fallos de la corrida se anotan en `models/fallos.jsonl` y la versión vigente permanece disponible.
+
+La verificación de cierre exige una brecha válida para el mes base y que la fuente llegue a los últimos siete días del mes base o más allá. A modo de control, con la misma copia de datos el corte del **30 de abril** falla porque la fuente solo llega al **17 de abril**.
+
 ## Etapas de la entrega
 
 | Etapa | Evidencia |
 | --- | --- |
 | 1. Preparación | Serie, informe de calidad, pruebas y cotejo con la libreta. |
 | 2. Entrenamiento y evaluación | Validación cronológica reproducible, pronósticos por mes y selección del candidato con una referencia histórica común. |
-| 3. Versionado | Corrida identificada por datos, configuración y código, con métricas y publicación del último resultado válido. |
+| 3. Versionado | Pronósticos archivados por versión, trazabilidad de la corrida y publicación del último resultado válido. |
 | 4. Despliegue y automatización | Dash en Docker Compose, prueba de arranque desde un clon limpio y GitHub Actions. |
 | 5. Monitoreo | Pronósticos archivados antes de observar el mes objetivo y errores calculados al llegar el dato, junto con indicadores de cobertura. |
 | 6. Entrega | Repositorio accesible al docente, artículo en Medium y evidencia de reproducción y despliegue. |

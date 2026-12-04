@@ -8,6 +8,7 @@ dependencies = ["pandas==3.0.6", "scikit-learn==1.9.1", "threadpoolctl==3.7.0"]
 [project.scripts]
 preparar-datos = "brecha_tortilla_mlops.cli:main"
 evaluar-modelos = "brecha_tortilla_mlops.cli_evaluacion:main"
+generar-pronostico = "brecha_tortilla_mlops.cli_pronostico:main"
 
 [dependency-groups]
 notebook = [
