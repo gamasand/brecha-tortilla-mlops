@@ -1,0 +1,65 @@
+name: Pruebas y arranque con Docker
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      COMPOSE_PROJECT_NAME: brecha-ci
+      DIRECTORIO_DATOS: ${{ runner.temp }}/brecha-ci-datos
+      CORTE: "2026-03-31"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Generar un historial de precios sintético
+        run: |
+          python3 - <<'PY'
+          from calendar import monthrange
+          import csv
+          import os
+          from pathlib import Path
+
+          carpeta = Path(os.environ['DIRECTORIO_DATOS'])
+          carpeta.mkdir()
+          meses = [(2025, mes) for mes in range(4, 13)] + [(2026, mes) for mes in range(1, 4)]
+          with (carpeta / 'tortilla_prices.csv').open('w', encoding='utf-8', newline='') as archivo:
+              tabla = csv.writer(archivo)
+              tabla.writerow(['State', 'City', 'Year', 'Month', 'Day', 'Store type', 'Price per kilogram'])
+              for indice, (anio, mes) in enumerate(meses):
+                  dia = monthrange(anio, mes)[1]
+                  lugar_fecha = ('Sonora', 'Hermosillo', anio, mes, dia)
+                  tabla.writerow([*lugar_fecha, 'Mom and Pop Store', 20 + indice * 0.125])
+                  tabla.writerow([*lugar_fecha, 'Big Retail Store', 15])
+          PY
+
+      - name: Construir la imagen compartida
+        run: docker compose build pronosticar
+
+      - name: Ejecutar pruebas en la imagen
+        run: |
+          docker compose run --rm --no-deps --volume "$PWD/tests:/app/tests:ro" pronosticar \
+            python -m unittest discover -s tests -v
+
+      - name: Verificar el publicador y el dashboard
+        run: |
+          docker compose up --detach --no-build --wait --wait-timeout 90
+          docker compose ps --all
+          curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8050/healthz
+          curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8050/_dash-layout --output /dev/null
+
+      - name: Mostrar registros en caso de fallo
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Detener servicios y retirar el volumen de prueba
+        if: always()
+        run: docker compose down --volumes --remove-orphans

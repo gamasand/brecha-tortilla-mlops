@@ -9,6 +9,9 @@ brecha-tortilla-mlops/
 ├── README.md
 ├── pyproject.toml
 ├── uv.lock
+├── Dockerfile
+├── compose.yaml
+├── .github/workflows/ci.yml            # Pruebas y arranque automatizados
 ├── data/                               # Archivos locales excluidos de Git
 │   ├── tortilla_prices.csv             # Precios de origen
 │   ├── iter_00_cpv2020_csv.zip          # Localidades de INEGI para los mapas
@@ -26,7 +29,8 @@ brecha-tortilla-mlops/
 │   ├── datos.py                        # Validación, emparejamiento y serie mensual
 │   ├── modelos.py                      # Predictores y modelos a un mes
 │   ├── evaluacion.py                   # Evaluación cronológica y selección
-│   └── pronostico.py                   # Pronóstico operativo a un mes
+│   ├── pronostico.py                   # Pronóstico operativo a un mes
+│   └── dashboard.py                    # Tablero de Dash
 └── tests/                              # Casos sintéticos y cotejo con la libreta
 ```
 
@@ -60,13 +64,13 @@ La serie conserva los meses intermedios sin pares con mediana vacía. `mes_cerra
 ### Verificar la etapa
 
 ```bash
-uv run --locked python -m unittest discover -s tests -v
+uv run --locked --group app python -m unittest discover -s tests -v
 ```
 
 Las pruebas sintéticas se ejecutan sin el dataset. Para cotejar las 232 medianas con la serie de la sección 2.2 de la libreta, indica la ruta de la instantánea al correr las pruebas en Git Bash.
 
 ```bash
-BRECHA_TORTILLA_CSV=data/tortilla_prices.csv uv run --locked python -m unittest discover -s tests -v
+BRECHA_TORTILLA_CSV=data/tortilla_prices.csv uv run --locked --group app python -m unittest discover -s tests -v
 ```
 
 | Comprobación con el CSV original | Resultado |
@@ -132,6 +136,28 @@ El mes objetivo es **abril de 2026**. El resultado esperado es **10.9000 MXN/kg*
 Cada corrida válida guarda los dos pronósticos y sus parámetros en `models/<id_version>.json` y actualiza `models/actual.json`. El archivo registra corte, mes objetivo, estado de los modelos, cobertura, huellas de los datos y del código, commit y estado de Git cuando están disponibles, y fecha del primer registro en UTC. Repetir con la misma entrada, código y entorno conserva el identificador y los bytes publicados. Los fallos de la corrida se anotan en `models/fallos.jsonl` y la versión vigente permanece disponible.
 
 La verificación de cierre exige una brecha válida para el mes base y que la fuente llegue a los últimos siete días del mes base o más allá. A modo de control, con la misma copia de datos el corte del **30 de abril** falla porque la fuente solo llega al **17 de abril**.
+
+## 4. Ejecutar el tablero con Docker Compose
+
+Con Docker Desktop abierto y `data/tortilla_prices.csv` disponible, ejecuta estos comandos desde la raíz del proyecto.
+
+```bash
+docker compose up --build --detach --wait
+docker compose ps --all
+```
+
+Abre el [tablero de la brecha de precios](http://127.0.0.1:8050). El corte predeterminado es el 31 de marzo de 2026. El servicio `pronosticar` prepara los datos y publica el resultado en un volumen. Cuando termina con código 0, Compose inicia `dashboard`, que consulta la versión vigente y sirve su comprobación de disponibilidad en `/healthz`. La carpeta local `data/` se monta en modo de lectura.
+
+El tablero muestra los dos pronósticos, el corte y la cobertura del mes base. Si `data/serie_mensual.csv` contiene el mes objetivo cerrado, puede mostrar la observación y los errores absolutos. En la simulación original, abril queda pendiente de cierre porque la fuente disponible llega al día 17.
+
+Para cambiar el puerto en Git Bash, usa `PUERTO_TABLERO=8052 docker compose up --build --detach --wait`. Para cambiar el corte, establece `CORTE` con formato `AAAA-MM-DD`.
+
+```bash
+docker compose logs pronosticar dashboard
+docker compose down
+```
+
+Las versiones de Docker se conservan en el volumen al detener los servicios. GitHub Actions construye la imagen, corre las pruebas y verifica el arranque con datos sintéticos en cada push y pull request.
 
 ## Etapas de la entrega
 

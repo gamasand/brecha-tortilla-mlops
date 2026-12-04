@@ -1,0 +1,48 @@
+name: brecha-tortilla-mlops
+
+x-imagen: &imagen
+  image: brecha-tortilla-mlops:local
+  pull_policy: never
+  init: true
+
+x-datos: &datos
+  type: bind
+  source: ${DIRECTORIO_DATOS:-./data}
+  target: /app/data
+  read_only: true
+  bind:
+    create_host_path: false
+
+services:
+  pronosticar:
+    <<: *imagen
+    build: .
+    command: ["generar-pronostico", "--csv", "data/tortilla_prices.csv", "--corte", "${CORTE:-2026-03-31}"]
+    volumes:
+      - *datos
+      - modelos:/app/models
+
+  dashboard:
+    <<: *imagen
+    depends_on:
+      pronosticar:
+        condition: service_completed_successfully
+    environment:
+      BRECHA_HOST: 0.0.0.0
+      BRECHA_PORT: "8050"
+      BRECHA_PRONOSTICO: models/actual.json
+      BRECHA_SERIE: data/serie_mensual.csv
+    ports:
+      - "127.0.0.1:${PUERTO_TABLERO:-8050}:8050"
+    volumes:
+      - *datos
+      - modelos:/app/models:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8050/healthz', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 5s
+
+volumes:
+  modelos:

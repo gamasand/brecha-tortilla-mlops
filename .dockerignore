@@ -1,0 +1,12 @@
+.git
+.github
+.venv
+.env
+.env.*
+data
+models
+nb
+tests
+**/__pycache__
+**/.ipynb_checkpoints
+**/*.py[cod]
