@@ -5,14 +5,12 @@ import csv
 from datetime import date
 from hashlib import sha256
 from io import BytesIO, TextIOWrapper
-import json
 from pathlib import Path
 import re
-from shutil import copyfile
-from tempfile import TemporaryDirectory
 
 import pandas as pd
 
+from .artefactos import guardar_tabla_e_informe
 from .datos import COLUMNAS_ORIGEN, ErrorDatos, preparar_datos
 
 
@@ -49,39 +47,6 @@ def _leer_csv(contenido: bytes) -> pd.DataFrame:
         return pd.read_csv(archivo)
 
 
-def _guardar_resultado(destino: Path, serie_csv: bytes, informe: dict) -> None:
-    destino.mkdir(parents=True, exist_ok=True)
-    candado = destino / ".preparando-datos"
-    try:
-        candado.mkdir()
-    except FileExistsError as error:
-        raise ErrorDatos(f"Ya hay una preparación en curso en {destino}.") from error
-
-    try:
-        with TemporaryDirectory(dir=candado) as temporal:
-            carpeta = Path(temporal)
-            nueva_serie = carpeta / ARCHIVO_SERIE
-            nuevo_informe = carpeta / ARCHIVO_CALIDAD
-            nueva_serie.write_bytes(serie_csv)
-            nuevo_informe.write_bytes((json.dumps(informe, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
-
-            serie = destino / ARCHIVO_SERIE
-            respaldo = carpeta / "serie_anterior.csv"
-            if serie.exists():
-                copyfile(serie, respaldo)
-            nueva_serie.replace(serie)
-            try:
-                nuevo_informe.replace(destino / ARCHIVO_CALIDAD)
-            except OSError:
-                if respaldo.exists():
-                    respaldo.replace(serie)
-                else:
-                    serie.unlink()
-                raise
-    finally:
-        candado.rmdir()
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Calcula la brecha mensual de precios entre tortillerías y autoservicios."
@@ -110,7 +75,7 @@ def main() -> None:
         serie_csv = mensual.to_csv(index=False, lineterminator="\n").encode("utf-8")
         calidad["sha256_csv"] = huella
         calidad["sha256_serie_mensual"] = sha256(serie_csv).hexdigest()
-        _guardar_resultado(destino, serie_csv, calidad)
+        guardar_tabla_e_informe(destino, ARCHIVO_SERIE, serie_csv, ARCHIVO_CALIDAD, calidad)
     except (ErrorDatos, OSError, UnicodeError, csv.Error, pd.errors.ParserError) as error:
         parser.exit(1, f"Error de preparación: {error}\n")
 

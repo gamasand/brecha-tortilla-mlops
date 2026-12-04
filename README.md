@@ -13,12 +13,16 @@ brecha-tortilla-mlops/
 │   ├── tortilla_prices.csv             # Precios de origen
 │   ├── iter_00_cpv2020_csv.zip          # Localidades de INEGI para los mapas
 │   ├── serie_mensual.csv               # Serie generada por preparar-datos
-│   └── calidad.json                    # Informe generado por preparar-datos
+│   ├── calidad.json                    # Informe generado por preparar-datos
+│   ├── metricas_modelos.json           # Métricas, configuración y procedencia
+│   └── predicciones_modelos.csv        # Pronóstico y error de cada modelo por mes
 ├── nb/
 │   └── proyectortillas.ipynb           # Libreta del análisis original
 ├── src/brecha_tortilla_mlops/
 │   ├── cli.py                          # Comando preparar-datos
-│   └── datos.py                        # Validación, emparejamiento y serie mensual
+│   ├── datos.py                        # Validación, emparejamiento y serie mensual
+│   ├── modelos.py                      # Predictores y modelos a un mes
+│   └── evaluacion.py                   # Evaluación cronológica y selección
 └── tests/                              # Casos sintéticos y cotejo con la libreta
 ```
 
@@ -83,12 +87,40 @@ uv run --locked --group notebook jupyter lab
 
 Abre [`nb/proyectortillas.ipynb`](nb/proyectortillas.ipynb). La libreta lee el CSV de precios y el ZIP de localidades directamente de `data/`. Si partes de un clon nuevo, coloca también `iter_00_cpv2020_csv.zip` en esa carpeta. La libreta abre el ZIP tal como se descarga para generar los mapas. [Censo de Población y Vivienda 2020 del INEGI](https://www.inegi.org.mx/programas/ccpv/2020/#Microdatos).
 
+## 2. Evaluar los modelos
+
+Con la serie y el informe de calidad de la etapa 1, ejecuta el siguiente comando desde la raíz del proyecto.
+
+```bash
+uv run --locked evaluar-modelos
+```
+
+El comando coteja la huella de la serie con `calidad.json` y guarda en `data/` el MAE sin redondear, las fechas, la configuración de los candidatos y sus pronósticos por mes. Cada pronóstico usa la información disponible hasta el mes anterior.
+
+| Periodo | Diseño |
+| --- | --- |
+| 2016–2023 | 93 pronósticos de validación a un mes. Al avanzar cada mes se amplía el entrenamiento y se vuelven a ajustar los modelos. Se elige el candidato por su MAE en este periodo. |
+| 2024–2025 | Comparación histórica en los mismos 24 meses, con ajuste congelado a diciembre de 2023 y rezagos observados al pronosticar. La regresión original usa 189 meses de entrenamiento. Este periodo ya se había analizado en la libreta. |
+| Enero–marzo de 2026 | Ensayo retrospectivo de tres meses, con los mismos ajustes congelados. Abril queda fuera por estar abierto al corte de la fuente. |
+
+Junio de 2020 queda como dato faltante para modelar por sus 2 lugares y 26 pares válidos. El calendario se conserva al construir los rezagos. En la comparación común se excluyen los meses que requieren su brecha como rezago de uno o doce meses.
+
+| Método | MAE 2016–2023 | MAE 2024–2025 |
+| --- | ---: | ---: |
+| Persistencia, repetir el último mes | 0.1257 | **0.1739** |
+| Regresión lineal original | 0.1394 | 0.2047 |
+| Mediana amortiguada de los últimos 12 cambios, factor 0.50 | **0.1223** | 0.1830 |
+| Ridge sobre cambios mensuales | 0.1288 | 0.1853 |
+| Gradient boosting sobre cambios mensuales | 0.1487 | 0.1870 |
+
+El error se mide en MXN/kg. La mediana amortiguada se eligió entre los factores 0.25, 0.50 y 0.75 con la validación hasta 2023. El factor 0.50 redujo el MAE de validación un 2.7% respecto a la persistencia. Su MAE en 2024–2025 fue 5.3% mayor. La persistencia queda como pronóstico principal y la mediana se conserva como candidata para el monitoreo. La siguiente comparación usará pronósticos registrados antes de observar cada nuevo mes cerrado.
+
 ## Etapas de la entrega
 
 | Etapa | Evidencia |
 | --- | --- |
 | 1. Preparación | Serie, informe de calidad, pruebas y cotejo con la libreta. |
-| 2. Entrenamiento y evaluación | Comparación en los mismos meses de 2024–2025, con rezagos disponibles al pronosticar. La libreta obtuvo MAE de 0.174 MXN/kg con persistencia y 0.205 con regresión. |
+| 2. Entrenamiento y evaluación | Validación cronológica reproducible, pronósticos por mes y selección del candidato con una referencia histórica común. |
 | 3. Versionado | Corrida identificada por datos, configuración y código, con métricas y publicación del último resultado válido. |
 | 4. Despliegue y automatización | Dash en Docker Compose, prueba de arranque desde un clon limpio y GitHub Actions. |
 | 5. Monitoreo | Pronósticos archivados antes de observar el mes objetivo y errores calculados al llegar el dato, junto con indicadores de cobertura. |
