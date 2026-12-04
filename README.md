@@ -1,0 +1,95 @@
+# Pronóstico de la brecha de precios de la tortilla en México
+
+Al cerrar un mes, ¿cuál será la brecha mediana entre el precio de la tortilla en tortillerías y en autoservicios el mes siguiente, en pesos por kilo, entre las localidades del país?
+
+Este proyecto adapta el análisis de [`proyectortillas.ipynb`](nb/proyectortillas.ipynb) a un flujo reproducible. La primera etapa convierte el CSV de precios en una serie mensual y un informe de calidad. La estructura sigue [Cookiecutter Data Science](https://cookiecutter-data-science.drivendata.org/) con el paquete bajo `src/`, como en el curso.
+
+```text
+brecha-tortilla-mlops/
+├── README.md
+├── pyproject.toml
+├── uv.lock
+├── data/                               # Archivos locales excluidos de Git
+│   ├── tortilla_prices.csv             # Precios de origen
+│   ├── iter_00_cpv2020_csv.zip          # Localidades de INEGI para los mapas
+│   ├── serie_mensual.csv               # Serie generada por preparar-datos
+│   └── calidad.json                    # Informe generado por preparar-datos
+├── nb/
+│   └── proyectortillas.ipynb           # Libreta del análisis original
+├── src/brecha_tortilla_mlops/
+│   ├── cli.py                          # Comando preparar-datos
+│   └── datos.py                        # Validación, emparejamiento y serie mensual
+└── tests/                              # Casos sintéticos y cotejo con la libreta
+```
+
+## 1. Preparar los datos
+
+1. En la raíz de este proyecto, instala el entorno con Python 3.14 y `uv`. El entorno se verificó con Python 3.14.10 y `uv` 0.13.6.
+
+   ```bash
+   uv sync --locked
+   ```
+
+2. Usa `data/tortilla_prices.csv`. Si partes de un clon nuevo, descarga el archivo desde la ficha del conjunto y guárdalo directamente en `data/`. Para el cotejo histórico, busca la instantánea con 313 230 filas y observaciones del **2007-01-10 al 2026-04-17**. La copia local quedó identificada por la huella del comando. El número de revisión en Kaggle está por confirmar. [Conjunto de Rick Chavelas en Kaggle](https://www.kaggle.com/datasets/richave/tortilla-prices-in-mexico/data) · [Origen de los precios en SNIIM](https://www.economia-sniim.gob.mx/tortilla.asp).
+
+3. Ejecuta la preparación con el corte inclusivo y la huella de la instantánea original.
+
+   ```bash
+   uv run --locked preparar-datos --csv data/tortilla_prices.csv --corte 2026-04-17 --sha256-esperado a172a7197ced61e265259e22c1e0af35d21c2b33ec1421d4a6646e9a0c7d6843
+   ```
+
+   El comando imprime el total de pares y guarda ambos resultados directamente en `data/`. Para una instantánea distinta, usa su huella o deja que el comando la registre sin compararla. Con `--salida` puedes guardar otra corrida en la carpeta que elijas.
+
+| Archivo | Contenido |
+| --- | --- |
+| `serie_mensual.csv` | Mes (`AAAA-MM`), brecha mediana en MXN/kg, lugares y combinaciones observados, lugares con pares, pares válidos y cierre según calendario. |
+| `calidad.json` | Huellas del CSV de entrada y de la serie, fecha de corte, rango observado, filas incluidas y excluidas, faltantes, precios no positivos y totales de cobertura. |
+
+La preparación exige las siete columnas de origen y fechas válidas. Dentro del corte valida los canales y la unicidad de cada lugar, fecha y canal después de normalizar los nombres. Un precio faltante, cero o negativo deja la combinación sin brecha cuando falta un canal. Se calcula primero la mediana de las diferencias diarias por lugar y mes. Después se toma la mediana entre lugares, con el mismo peso para cada lugar que aportó pares.
+
+La serie conserva los meses intermedios sin pares con mediana vacía. `mes_cerrado_al_corte` solo describe el calendario. Para evaluar la cobertura se consultan también `fecha_maxima`, `lugares_con_pares` y `pares_validos`. Por ejemplo, marzo y abril de 2026 cubren los mismos 54 lugares, pero abril llega al día 17 y tiene cerca de la mitad de pares.
+
+### Verificar la etapa
+
+```bash
+uv run --locked python -m unittest discover -s tests -v
+```
+
+Las pruebas sintéticas se ejecutan sin el dataset. Para cotejar las 232 medianas con la serie de la sección 2.2 de la libreta, indica la ruta de la instantánea al correr las pruebas en Git Bash.
+
+```bash
+BRECHA_TORTILLA_CSV=data/tortilla_prices.csv uv run --locked python -m unittest discover -s tests -v
+```
+
+| Comprobación con el CSV original | Resultado |
+| --- | ---: |
+| Filas | 313 230 |
+| Lugares observados | 56 |
+| Precios faltantes y ceros | 6 574 y 1 |
+| Pares válidos | 152 613 |
+| Combinaciones de lugar y día sin par válido | 4 688 |
+| Medianas mensuales reproducidas | 232 de 232 |
+| Junio de 2020 | 2 lugares y 26 pares válidos |
+| Marzo de 2026 | 54 lugares y 648 pares válidos |
+| Abril de 2026 hasta el día 17 | 54 lugares y 327 pares válidos |
+
+## Libreta de referencia
+
+Desde la raíz del proyecto, abre JupyterLab con las dependencias de la libreta.
+
+```bash
+uv run --locked --group notebook jupyter lab
+```
+
+Abre [`nb/proyectortillas.ipynb`](nb/proyectortillas.ipynb). La libreta lee el CSV de precios y el ZIP de localidades directamente de `data/`. Si partes de un clon nuevo, coloca también `iter_00_cpv2020_csv.zip` en esa carpeta. La libreta abre el ZIP tal como se descarga para generar los mapas. [Censo de Población y Vivienda 2020 del INEGI](https://www.inegi.org.mx/programas/ccpv/2020/#Microdatos).
+
+## Etapas de la entrega
+
+| Etapa | Evidencia |
+| --- | --- |
+| 1. Preparación | Serie, informe de calidad, pruebas y cotejo con la libreta. |
+| 2. Entrenamiento y evaluación | Comparación en los mismos meses de 2024–2025, con rezagos disponibles al pronosticar. La libreta obtuvo MAE de 0.174 MXN/kg con persistencia y 0.205 con regresión. |
+| 3. Versionado | Corrida identificada por datos, configuración y código, con métricas y publicación del último resultado válido. |
+| 4. Despliegue y automatización | Dash en Docker Compose, prueba de arranque desde un clon limpio y GitHub Actions. |
+| 5. Monitoreo | Pronósticos archivados antes de observar el mes objetivo y errores calculados al llegar el dato, junto con indicadores de cobertura. |
+| 6. Entrega | Repositorio accesible al docente, artículo en Medium y evidencia de reproducción y despliegue. |

@@ -1,0 +1,25 @@
+[project]
+name = "brecha-tortilla-mlops"
+version = "0.1.0"
+description = "Preparación reproducible de la brecha de precios de la tortilla en México"
+requires-python = ">=3.14"
+dependencies = ["pandas==3.0.6"]
+
+[project.scripts]
+preparar-datos = "brecha_tortilla_mlops.cli:main"
+
+[dependency-groups]
+notebook = [
+    "branca==0.8.2",
+    "folium==0.20.0",
+    "ipykernel==7.3.0",
+    "jupyterlab==4.6.3",
+    "matplotlib==3.11.2",
+    "scikit-learn==1.9.1",
+    "scipy==1.18.1",
+    "seaborn==0.13.2",
+]
+
+[build-system]
+requires = ["uv_build==0.13.6"]
+build-backend = "uv_build"
