@@ -13,7 +13,6 @@ jobs:
     timeout-minutes: 15
     env:
       COMPOSE_PROJECT_NAME: brecha-ci
-      DIRECTORIO_DATOS: ${{ runner.temp }}/brecha-ci-datos
       CORTE: "2026-03-31"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -22,6 +21,8 @@ jobs:
 
       - name: Generar un historial de precios sintético
         run: |
+          export DIRECTORIO_DATOS="$RUNNER_TEMP/brecha-ci-datos"
+          printf 'DIRECTORIO_DATOS=%s\n' "$DIRECTORIO_DATOS" >> "$GITHUB_ENV"
           python3 - <<'PY'
           from calendar import monthrange
           import csv
