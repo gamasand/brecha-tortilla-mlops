@@ -55,6 +55,8 @@ jobs:
           docker compose ps --all
           curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8050/healthz
           curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8050/_dash-layout --output /dev/null
+          curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8050/metricas
+          docker compose exec -T dashboard python -c "from pathlib import Path; assert Path('models/serie_mensual.csv').is_file() and Path('models/calidad.json').is_file()"
 
       - name: Mostrar registros en caso de fallo
         if: failure()
@@ -63,3 +65,25 @@ jobs:
       - name: Detener servicios y retirar el volumen de prueba
         if: always()
         run: docker compose down --volumes --remove-orphans
+
+  entregar-imagen:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: verificar
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Publicar la imagen de la versión en GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          imagen="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_REF_NAME}"
+          docker build --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" -t "$imagen" .
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$imagen"

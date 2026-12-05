@@ -17,7 +17,15 @@ services:
   pronosticar:
     <<: *imagen
     build: .
-    command: ["generar-pronostico", "--csv", "data/tortilla_prices.csv", "--corte", "${CORTE:-2026-03-31}"]
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        preparar-datos --csv data/tortilla_prices.csv --corte "$$CORTE_OBSERVACION" --salida models
+        exec generar-pronostico --csv data/tortilla_prices.csv --corte "$$CORTE"
+    environment:
+      CORTE: ${CORTE:-2026-03-31}
+      CORTE_OBSERVACION: ${CORTE_OBSERVACION:-2026-04-17}
     volumes:
       - *datos
       - modelos:/app/models
@@ -31,11 +39,10 @@ services:
       BRECHA_HOST: 0.0.0.0
       BRECHA_PORT: "8050"
       BRECHA_PRONOSTICO: models/actual.json
-      BRECHA_SERIE: data/serie_mensual.csv
+      BRECHA_SERIE: models/serie_mensual.csv
     ports:
       - "127.0.0.1:${PUERTO_TABLERO:-8050}:8050"
     volumes:
-      - *datos
       - modelos:/app/models:ro
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8050/healthz', timeout=3).close()"]

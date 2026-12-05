@@ -1,21 +1,24 @@
-"""Tablero de lectura para un pronóstico de brecha publicado."""
+"""Tablero de pronóstico publicado y simulación retrospectiva."""
 
 import argparse
 from calendar import monthrange
 import csv
 from datetime import date
 from hashlib import sha256
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 from math import isfinite
 import os
 from pathlib import Path
 import re
 
-from dash import Dash, dcc, html
+from dash import Dash, Input, Output, State, dcc, html
+import pandas as pd
 import plotly.graph_objects as go
 
+from .observabilidad import instrumentar_http
 from .pronostico import TOLERANCIA_CIERRE_DIAS
+from .simulacion import simular_corte
 
 
 MESES = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
@@ -65,7 +68,7 @@ def _leer_pronostico(ruta: Path) -> dict | None:
     return datos
 
 
-def _leer_observaciones(ruta: Path) -> dict[str, float]:
+def _leer_serie(ruta: Path) -> tuple[dict[str, float], pd.DataFrame | None, dict | None]:
     observaciones = {}
     vistos = set()
     requeridas = {"mes", "mes_cerrado_al_corte", "brecha_mediana_mxn_kg"}
@@ -74,16 +77,17 @@ def _leer_observaciones(ruta: Path) -> dict[str, float]:
         try:
             calidad = json.loads(ruta.with_name("calidad.json").read_text(encoding="utf-8"))
         except FileNotFoundError:
+            calidad = None
             corte = ultima = None
         else:
             corte = date.fromisoformat(calidad["fecha_corte"])
             ultima = date.fromisoformat(calidad["fecha_maxima"])
             if ultima > corte or calidad["sha256_serie_mensual"] != sha256(contenido).hexdigest():
-                return {}
+                return {}, None, None
         filas = csv.DictReader(StringIO(contenido.decode("utf-8-sig"), newline=""), strict=True)
         columnas = filas.fieldnames or []
         if not requeridas.issubset(columnas) or len(columnas) != len(set(columnas)):
-            return {}
+            return {}, None, None
         for fila in filas:
             mes = fila["mes"]
             if mes in vistos:
@@ -102,9 +106,10 @@ def _leer_observaciones(ruta: Path) -> dict[str, float]:
                 observaciones[mes] = _numero(fila["brecha_mediana_mxn_kg"])
             except (TypeError, ValueError, OverflowError):
                 continue
+        mensual = pd.read_csv(BytesIO(contenido), float_precision="round_trip") if calidad is not None else None
     except (OSError, KeyError, TypeError, ValueError, csv.Error):
-        return {}
-    return observaciones
+        return {}, None, None
+    return observaciones, mensual, calidad
 
 
 def _etiqueta_mes(mes: str) -> str:
@@ -124,9 +129,10 @@ def _importe(valor: float) -> html.Div:
     return html.Div([html.Strong(f"${valor:,.2f}"), html.Span("MXN/kg")], className="importe")
 
 
-def _grafica(datos: dict, observaciones: dict[str, float]) -> go.Figure:
+def _grafica(datos: dict, observaciones: dict[str, float], inicio: str) -> go.Figure:
     base, objetivo = datos["mes_base"], datos["mes_objetivo"]
-    historia = {mes: observaciones[mes] for mes in sorted(observaciones) if mes <= base}
+    meses = pd.period_range(inicio, base, freq="M").astype(str)
+    historia = {mes: observaciones.get(mes) for mes in meses}
     estado = datos.get("estado_modelos", {})
     principal = datos["modelos"]["principal"]
     brecha_base = estado.get("brecha_mes_base_mxn_kg")
@@ -136,7 +142,6 @@ def _grafica(datos: dict, observaciones: dict[str, float]) -> go.Figure:
         historia[base] = _numero(brecha_base)
     except (TypeError, ValueError, OverflowError):
         pass
-    historia = dict(sorted(historia.items())[-18:])
     figura = go.Figure(go.Scatter(
         x=[f"{mes}-01" for mes in historia], y=list(historia.values()), name="Observaciones",
         mode="lines+markers", line={"color": "#467a72", "width": 2.5}, marker={"size": 5},
@@ -152,52 +157,58 @@ def _grafica(datos: dict, observaciones: dict[str, float]) -> go.Figure:
                     "symbol": "circle" if rol == "principal" else "diamond-open"},
             hovertemplate=f"%{{y:.4f}} MXN/kg<extra>{nombre}</extra>",
         ))
-    if objetivo in observaciones:
+    if datos["observado_mxn_kg"] is not None:
         figura.add_trace(go.Scatter(
-            x=[f"{objetivo}-01"], y=[observaciones[objetivo]], name="Observado al cierre",
+            x=[f"{objetivo}-01"], y=[datos["observado_mxn_kg"]], name="Observado al cierre",
             mode="markers", cliponaxis=False,
             marker={"color": "#705197", "size": 20, "symbol": "square-open"},
             hovertemplate="%{y:.4f} MXN/kg<extra>Observado al cierre</extra>",
         ))
-    marcas = list(dict.fromkeys([*list(historia)[::4], base, objetivo]))
+    salto = max(1, (len(historia) + 3) // 4)
+    marcas = list(dict.fromkeys([*list(historia)[::salto], objetivo]))
     figura.update_layout(
-        template="none", height=328, margin={"l": 46, "r": 22, "t": 19, "b": 38},
+        template="none", height=322, margin={"l": 53, "r": 25, "t": 12, "b": 48},
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         font={"family": "system-ui, sans-serif", "color": "#29403b", "size": 12},
         xaxis={"type": "date", "tickmode": "array", "tickvals": [f"{mes}-01" for mes in marcas],
                "ticktext": [_etiqueta_mes(mes) for mes in marcas], "showgrid": False},
         yaxis={"title": "MXN/kg", "gridcolor": "#dce6df", "zeroline": False},
-        legend={"orientation": "h", "y": -0.2, "x": 0}, hovermode="x", showlegend=True,
+        legend={"orientation": "h", "y": -0.21, "x": 0}, hovermode="x", showlegend=True,
     )
     return figura
 
 
-def _tarjetas(datos: dict, observado: float | None) -> list:
-    tarjetas = []
+def _metricas(datos: dict, observado: float | None) -> list:
+    metricas = []
     for rol in ROLES:
         modelo = datos["modelos"][rol]
         nombre = NOMBRES.get(modelo["id"], modelo["id"])
         prediccion = modelo["pronostico_mxn_kg"]
-        if observado is None:
+        error = modelo.get("error_absoluto_mxn_kg")
+        if error is None and observado is not None:
+            error = abs(prediccion - observado)
+        if error is None:
             detalle = DETALLES.get(modelo["id"])
         else:
-            detalle = f"Error absoluto · ${abs(prediccion - observado):,.2f} MXN/kg"
-        tarjetas.append(html.Article([
+            detalle = f"Error absoluto · ${error:,.2f} MXN/kg"
+        metricas.append(html.Article([
+            html.Div(_importe(prediccion), className="disco"),
             html.P("Pronóstico principal" if rol == "principal" else "Modelo candidato", className="rotulo"),
-            html.H2(nombre), _importe(prediccion), html.P(detalle, className="detalle"),
-        ], className=f"tarjeta {rol}"))
-    estado = html.Div([
-        html.Strong("Pendiente"), html.P("Aún no hay una brecha válida para el mes cerrado."),
-    ], className="pendiente")
+            html.H3(nombre), html.P(detalle, className="detalle"),
+        ], className=f"metrica {rol}"))
+    estado = html.Strong("Pendiente", className="pendiente")
+    aviso_observado = datos.get("motivo") or "Aún no hay una brecha válida para el mes cerrado."
     if observado is not None:
-        estado = html.Div([_importe(observado), html.P("Serie mensual preparada", className="detalle")])
-    tarjetas.append(html.Article([
-        html.P("Resultado", className="rotulo"), html.H2("Brecha observada"), estado,
-    ], className="tarjeta observada"))
-    return tarjetas
+        estado = _importe(observado)
+        aviso_observado = "Serie mensual preparada"
+    metricas.append(html.Article([
+        html.Div(estado, className="disco"), html.P("Resultado al cierre", className="rotulo"),
+        html.H3("Brecha observada"), html.P(aviso_observado, className="detalle"),
+    ], className="metrica observada"))
+    return metricas
 
 
-def _ficha(datos: dict) -> html.Aside:
+def _ficha(datos: dict) -> html.Div:
     cobertura = datos.get("cobertura_mes_base") or {}
     procedencia = datos.get("datos") or {}
     campos = (
@@ -206,30 +217,109 @@ def _ficha(datos: dict) -> html.Aside:
         ("Lugares con pares", cobertura.get("lugares_con_pares", "—")),
         ("Pares válidos", cobertura.get("pares_validos", "—")),
     )
-    return html.Aside([
-        html.H2("Datos del pronóstico"),
+    huellas = (
+        ("Versión publicada", datos["id_version"]),
+        ("SHA-256 del CSV", str(procedencia.get("sha256_csv") or "Sin registro")),
+    )
+    breves = [(etiqueta, f"{valor[:12]}…" if len(valor) > 12 else valor) for etiqueta, valor in huellas]
+    return html.Div([
         html.Dl([html.Div([html.Dt(campo), html.Dd(str(valor))]) for campo, valor in campos]),
-        html.P("Versión publicada", className="rotulo"),
-        html.Code(datos["id_version"], className="huella"),
-        html.P("Huella SHA-256 del CSV", className="rotulo"),
-        html.Code(str(procedencia.get("sha256_csv") or "Sin registro"), className="huella"),
-    ], className="panel ficha")
+        html.Div([
+            html.Dl([html.Div([html.Dt(campo), html.Dd(html.Code(valor))]) for campo, valor in breves]),
+            html.Details([
+                html.Summary("Ver huellas completas"),
+                html.Dl([
+                    html.Div([html.Dt(campo), html.Dd(html.Code(valor, className="huella"))])
+                    for campo, valor in huellas
+                ]),
+            ]),
+        ]),
+    ], className="ficha")
 
 
-def _contenido(datos: dict | None, observaciones: dict[str, float]) -> html.Main:
-    titulo = [
-        html.H1("Brecha de precios de la tortilla"),
-        html.P("Diferencia por kilogramo entre tortillerías y autoservicios."),
-    ]
+def _resultado_simulacion(
+    mensual: pd.DataFrame | None,
+    calidad: dict | None,
+    observaciones: dict[str, float],
+    inicio: str | None,
+    fin: str | None,
+) -> html.Div:
+    if mensual is None or calidad is None or not observaciones:
+        return html.Div("La simulación requiere la serie mensual y su informe de calidad.", className="aviso")
+    if not isinstance(inicio, str) or not isinstance(fin, str):
+        return html.Div("Selecciona el primer y el último mes.", className="aviso", role="alert")
+    try:
+        datos = simular_corte(mensual, calidad, inicio, fin)
+    except ValueError as error:
+        return html.Div(str(error), className="aviso", role="alert")
+
+    mes = datos["mes_objetivo"]
+    contexto = [html.Span(f"{_etiqueta_mes(inicio)} – {_etiqueta_mes(fin)} · periodo elegido")]
+    pares = datos.get("cobertura", {}).get("pares_validos")
+    if pares is not None:
+        contexto.append(html.Span(f"{pares:,} pares registrados en el mes objetivo"))
+    return html.Div([
+        html.Div([
+            html.H3(f"Pronóstico para {_etiqueta_mes(mes)}"),
+            html.Div(contexto, className="contexto-linea"),
+        ], className="objetivo"),
+        html.Div(_metricas(datos, datos["observado_mxn_kg"]), className="metricas"),
+        html.Div([
+            html.H3("Serie en el periodo elegido"),
+            dcc.Graph(
+                figure=_grafica(datos, observaciones, inicio),
+                config={"displayModeBar": False, "responsive": True},
+                className="grafica",
+            ),
+        ], className="serie"),
+    ])
+
+
+def _seccion_simulacion(
+    observaciones: dict[str, float], mensual: pd.DataFrame | None, calidad: dict | None,
+) -> html.Section:
+    habilitado = mensual is not None and calidad is not None and bool(observaciones)
+    meses = sorted(observaciones) if habilitado else []
+    opciones = [{"label": _etiqueta_mes(mes), "value": mes} for mes in meses]
+    fin = meses[-2 if len(meses) >= 8 else -1] if meses else None
+    inicio = None
+    if fin is not None:
+        sugerido = str(pd.Period(fin, freq="M") - 12)
+        inicio = next(mes for mes in meses if mes >= sugerido)
+
+    def selector(titulo: str, identificador: str, valor: str | None) -> html.Div:
+        return html.Div([
+            html.Label(titulo, htmlFor=identificador),
+            dcc.Dropdown(
+                opciones, valor, id=identificador, clearable=False, disabled=not habilitado,
+                placeholder="Sin meses disponibles", maxHeight=260,
+            ),
+        ], className="control-mes", role="group", **{"aria-label": titulo})
+
+    return html.Section([
+        html.H2("Simular un periodo"),
+        html.P("Elige un rango de meses cerrados para pronosticar el mes siguiente y comparar con el dato observado."),
+        html.Div([
+            selector("Primer mes", "simulacion-inicio", inicio),
+            selector("Último mes", "simulacion-fin", fin),
+            html.Button("Calcular pronóstico", id="simulacion-calcular", disabled=not habilitado, n_clicks=0),
+        ], className="controles"),
+        dcc.Loading(
+            html.Div(
+                _resultado_simulacion(mensual, calidad, observaciones, inicio, fin),
+                id="simulacion-resultado", **{"aria-live": "polite"},
+            ),
+            color="#006b59", delay_show=180,
+        ),
+    ], id="simulacion", className="panel simulador")
+
+
+def _seccion_publicada(datos: dict | None, observaciones: dict[str, float]) -> html.Section:
+    titulo = html.H2("Pronóstico publicado")
     if datos is None:
-        return html.Main([
-            html.Header(titulo, className="encabezado"),
-            html.Section([
-                html.H2("Pronóstico no disponible"),
-                html.P("El tablero podrá mostrarlo cuando haya una versión publicada y legible."),
-            ], className="panel aviso"),
-        ], className="tablero")
-
+        return html.Section([
+            titulo, html.P("Pronóstico no disponible. Se mostrará cuando haya una versión publicada y legible."),
+        ], id="publicado", className="panel publicado")
     mes = datos["mes_objetivo"]
     contexto = [
         html.Span(f"Pronóstico para {_etiqueta_mes(mes)}"),
@@ -238,18 +328,28 @@ def _contenido(datos: dict | None, observaciones: dict[str, float]) -> html.Main
     registrado = datos.get("registrado_utc")
     if isinstance(registrado, str) and registrado[:7] > mes:
         contexto.insert(0, html.Span("Demostración histórica", className="contexto"))
-    titulo.append(html.Div(contexto, className="contexto-linea"))
+    return html.Section([
+        titulo,
+        html.Div(contexto, className="contexto-linea"),
+        html.Div(_metricas(datos, observaciones.get(mes)), className="metricas"),
+        _ficha(datos),
+    ], id="publicado", className="panel publicado")
+
+
+def _contenido(
+    datos: dict | None, observaciones: dict[str, float], mensual: pd.DataFrame | None, calidad: dict | None,
+) -> html.Main:
     return html.Main([
-        html.Header(titulo, className="encabezado"),
-        html.Section(_tarjetas(datos, observaciones.get(mes)), className="tarjetas", **{"aria-label": "Resultados"}),
-        html.Section([
-            html.Section([
-                html.H2("Serie mensual y pronóstico"),
-                dcc.Graph(figure=_grafica(datos, observaciones), config={"displayModeBar": False, "responsive": True},
-                          className="grafica"),
-            ], className="panel serie"),
-            _ficha(datos),
-        ], className="paneles"),
+        html.Header([
+            html.H1("Brecha de precios de la tortilla"),
+            html.P("Diferencia por kilogramo entre tortillerías y autoservicios."),
+            html.Nav([
+                html.A("Simular un periodo", href="#simulacion"),
+                html.A("Pronóstico publicado", href="#publicado"),
+            ], **{"aria-label": "Contenido del tablero"}),
+        ], className="encabezado"),
+        _seccion_simulacion(observaciones, mensual, calidad),
+        _seccion_publicada(datos, observaciones),
         html.Footer([
             html.Span("Fuente de precios"),
             html.A("SNIIM", href="https://www.economia-sniim.gob.mx/tortilla.asp"),
@@ -268,7 +368,8 @@ def create_app(pronostico: str | Path | None = None, serie: str | Path | None = 
 
     def layout():
         datos = _leer_pronostico(ruta_pronostico)
-        return _contenido(datos, _leer_observaciones(ruta_serie) if datos is not None else {})
+        observaciones, mensual, calidad = _leer_serie(ruta_serie)
+        return _contenido(datos, observaciones, mensual, calidad)
 
     app.layout = layout
 
@@ -278,6 +379,19 @@ def create_app(pronostico: str | Path | None = None, serie: str | Path | None = 
             return {"estado": "pronostico_no_disponible"}, 503
         return {"estado": "ok"}, 200
 
+    @app.callback(
+        Output("simulacion-resultado", "children"),
+        Input("simulacion-calcular", "n_clicks"),
+        State("simulacion-inicio", "value"),
+        State("simulacion-fin", "value"),
+        prevent_initial_call=True,
+        running=[(Output("simulacion-calcular", "disabled"), True, False)],
+    )
+    def calcular(_, inicio, fin):
+        observaciones, mensual, calidad = _leer_serie(ruta_serie)
+        return _resultado_simulacion(mensual, calidad, observaciones, inicio, fin)
+
+    instrumentar_http(app.server)
     return app
 
 

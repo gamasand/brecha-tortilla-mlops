@@ -51,6 +51,35 @@ class DashboardTest(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def escribir_serie_para_simulacion(self):
+        meses = ("2025-08", "2025-09", "2025-10", "2025-11", "2025-12",
+                 "2026-01", "2026-02", "2026-03", "2026-04")
+        encabezado = (
+            "mes,brecha_mediana_mxn_kg,mes_cerrado_al_corte,pares_validos,"
+            "lugares_con_pares,lugares_observados,combinaciones_observadas\n"
+        )
+        filas = [f"{mes},{10 + i / 10:.1f},{mes != '2026-04'},600,54,54,600\n" for i, mes in enumerate(meses)]
+        self.serie.write_text(encabezado + "".join(filas), encoding="utf-8")
+        calidad = {
+            "fecha_corte": "2026-04-17", "fecha_maxima": "2026-04-17",
+            "sha256_csv": "b" * 64, "sha256_serie_mensual": sha256(self.serie.read_bytes()).hexdigest(),
+        }
+        self.serie.with_name("calidad.json").write_text(json.dumps(calidad), encoding="utf-8")
+
+    def simular(self, cliente, inicio, fin):
+        respuesta = cliente.post("/_dash-update-component", json={
+            "output": "simulacion-resultado.children",
+            "outputs": {"id": "simulacion-resultado", "property": "children"},
+            "inputs": [{"id": "simulacion-calcular", "property": "n_clicks", "value": 1}],
+            "state": [
+                {"id": "simulacion-inicio", "property": "value", "value": inicio},
+                {"id": "simulacion-fin", "property": "value", "value": fin},
+            ],
+            "changedPropIds": ["simulacion-calcular.n_clicks"],
+        })
+        self.assertEqual(respuesta.status_code, 200)
+        return json.dumps(respuesta.get_json(), ensure_ascii=False)
+
     def test_rutas_de_inicio_salud_y_estilos(self):
         self.publicar()
         cliente = self.cliente()
@@ -58,6 +87,7 @@ class DashboardTest(unittest.TestCase):
         self.assertIn('<html lang="es">', cliente.get("/").get_data(as_text=True))
         with cliente.get("/assets/dashboard.css") as recurso:
             self.assertEqual(recurso.status_code, 200)
+            self.assertIn("border-radius: 50%", recurso.get_data(as_text=True))
         self.assertEqual(cliente.get("/healthz").get_json(), {"estado": "ok"})
         contenido = self.contenido(cliente)
         for texto in ("Persistencia", "Mediana amortiguada", "Abr 2026", "31 mar 2026",
@@ -65,6 +95,8 @@ class DashboardTest(unittest.TestCase):
             with self.subTest(texto=texto):
                 self.assertIn(texto, contenido)
         self.assertNotIn("Error absoluto", contenido)
+        self.assertIn("aaaaaaaaaaaa…", contenido)
+        self.assertIn("Ver huellas completas", contenido)
 
     def test_salud_revalida_el_pronostico_al_leerlo(self):
         cliente = self.cliente()
@@ -118,3 +150,34 @@ class DashboardTest(unittest.TestCase):
                 }), encoding="utf-8")
                 self.assertIn(esperado, self.contenido(cliente))
                 self.assertEqual(cliente.get("/healthz").status_code, 200)
+
+    def test_simula_el_mes_siguiente_y_no_cambia_el_pronostico_publicado(self):
+        self.publicar()
+        self.escribir_serie_para_simulacion()
+        original = self.pronostico.read_bytes()
+        cliente = self.cliente()
+        contenido = self.contenido(cliente)
+        self.assertIn("Simular un periodo", contenido)
+        self.assertIn("Pronóstico publicado", contenido)
+        self.assertIn("Primer mes", contenido)
+        self.assertIn("Último mes", contenido)
+        marzo = self.simular(cliente, "2025-08", "2026-02")
+        self.assertIn("Pronóstico para Mar 2026", marzo)
+        self.assertIn("$10.60", marzo)
+        self.assertIn("$10.70", marzo)
+        self.assertIn("Error absoluto · $0.10 MXN/kg", marzo)
+
+        abril = self.simular(cliente, "2025-08", "2026-03")
+        self.assertIn("Pronóstico para Abr 2026", abril)
+        self.assertIn("Pendiente", abril)
+        self.assertNotIn("Error absoluto", abril)
+        self.assertEqual(self.pronostico.read_bytes(), original)
+
+    def test_muestra_aviso_con_intervalo_invalido_o_sin_historia(self):
+        self.publicar()
+        self.escribir_serie_para_simulacion()
+        cliente = self.cliente()
+        invertido = self.simular(cliente, "2026-02", "2025-12")
+        self.assertIn("El mes inicial debe ser igual o anterior", invertido)
+        corto = self.simular(cliente, "2026-01", "2026-02")
+        self.assertIn("6 cambios mensuales válidos", corto)

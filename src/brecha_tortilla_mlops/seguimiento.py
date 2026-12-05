@@ -59,18 +59,15 @@ def _validar_registro(registro: dict) -> tuple[str, str, str, str]:
     return version, corte_observacion, huella, huella_csv
 
 
-def _resumir(registros: list[dict]) -> dict:
+def prospectivos_por_mes(registros: list[dict], candidato: str | None = None) -> dict[str, dict]:
     """Usa la primera emisión prospectiva puntuada y su última observación válida por mes."""
     prospectivos = {}
-    retrospectivos = set()
     for indice, registro in enumerate(registros):
-        if registro["estado"] != "observado":
+        if registro["estado"] != "observado" or registro["modalidad"] != "prospectiva":
+            continue
+        if candidato is not None and registro["modelos"]["candidato"]["id"] != candidato:
             continue
         mes = registro["mes_objetivo"]
-        if registro["modalidad"] == "retrospectiva":
-            retrospectivos.add(mes)
-            continue
-
         emision = (
             datetime.fromisoformat(registro["registrado_utc_pronostico"]),
             registro["fecha_corte_pronostico"],
@@ -80,13 +77,22 @@ def _resumir(registros: list[dict]) -> dict:
         anterior = prospectivos.get(mes)
         if anterior is None or emision < anterior[0] or (emision == anterior[0] and revision > anterior[1]):
             prospectivos[mes] = (emision, revision, registro)
+    return {mes: seleccion[2] for mes, seleccion in prospectivos.items()}
+
+
+def _resumir(registros: list[dict]) -> dict:
+    prospectivos = prospectivos_por_mes(registros)
+    retrospectivos = {
+        registro["mes_objetivo"] for registro in registros
+        if registro["estado"] == "observado" and registro["modalidad"] == "retrospectiva"
+    }
 
     recientes = sorted(prospectivos)[-VENTANA_MAE:]
     mae = None
     if len(recientes) == VENTANA_MAE:
         mae = {
             rol: sum(
-                prospectivos[mes][2]["modelos"][rol]["error_absoluto_mxn_kg"] for mes in recientes
+                prospectivos[mes]["modelos"][rol]["error_absoluto_mxn_kg"] for mes in recientes
             ) / VENTANA_MAE
             for rol in ROLES
         }
@@ -131,9 +137,12 @@ def actualizar_monitoreo(ruta: Path, registro: dict) -> dict:
         if len(claves) != len(registros):
             raise ValueError("El archivo de monitoreo contiene observaciones duplicadas.")
         if clave in claves:
-            return libro
-
-        registros.append(nuevo)
+            previo = next(anterior for anterior in registros if _validar_registro(anterior) == clave)
+            if "deriva_datos" in previo or "deriva_datos" not in nuevo:
+                return libro
+            previo["deriva_datos"] = nuevo["deriva_datos"]
+        else:
+            registros.append(nuevo)
         libro["resumen"] = _resumir(registros)
         contenido = _serializar(libro)
         with TemporaryDirectory(dir=candado) as temporal:

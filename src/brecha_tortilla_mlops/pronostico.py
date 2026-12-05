@@ -16,9 +16,11 @@ TOLERANCIA_CIERRE_DIAS = 7
 
 
 def pronosticar_mes(
-    serie: pd.DataFrame, corte: date, ultima_fecha_observada: date
+    serie: pd.DataFrame, corte: date, ultima_fecha_observada: date, *, candidato: str = CANDIDATO
 ) -> dict:
     """Pronostica el próximo cierre sin usar valores del mes objetivo."""
+    if candidato not in MEDIANAS:
+        raise ValueError("La variante candidata debe ser una de las medianas amortiguadas configuradas.")
     if ultima_fecha_observada > corte:
         raise ValueError("La última fecha observada debe ser igual o anterior al corte.")
 
@@ -47,11 +49,11 @@ def pronosticar_mes(
     variables = construir_variables(historia).loc[fecha_objetivo]
     seleccionados = {
         PERSISTENCIA: Modelo(),
-        CANDIDATO: Modelo(amortiguacion=MEDIANAS[CANDIDATO]),
+        candidato: Modelo(amortiguacion=MEDIANAS[candidato]),
     }
     predicciones = pronosticar(seleccionados, variables)
-    if not isfinite(predicciones[CANDIDATO]):
-        minimo = CONFIGURACIONES_MODELOS[CANDIDATO]["cambios_minimos"]
+    if not isfinite(predicciones[candidato]):
+        minimo = CONFIGURACIONES_MODELOS[candidato]["cambios_minimos"]
         raise ValueError(
             f"El candidato requiere {minimo} cambios mensuales válidos dentro de los últimos 12 meses "
             "y un pronóstico finito. Revisa la cobertura de la serie."
@@ -86,6 +88,6 @@ def pronosticar_mes(
                 "pronostico_mxn_kg": predicciones[modelo],
                 "configuracion": deepcopy(CONFIGURACIONES_MODELOS[modelo]),
             }
-            for rol, modelo in (("principal", PERSISTENCIA), ("candidato", CANDIDATO))
+            for rol, modelo in (("principal", PERSISTENCIA), ("candidato", candidato))
         },
     }

@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 
+from .deriva import brechas_cerradas, diagnosticar_deriva
 from .entrada import cargar_serie, fecha_iso, huella_hex
 from .monitoreo import evaluar_pronostico
 from .publicacion import leer_pronostico_versionado
@@ -32,6 +33,7 @@ def main() -> None:
         serie, _, calidad = cargar_serie(args.csv, args.corte, args.sha256_esperado)
         registro = evaluar_pronostico(pronostico, serie, calidad)
         registro["sha256_archivo_pronostico"] = huella_pronostico
+        registro["deriva_datos"] = diagnosticar_deriva(brechas_cerradas(serie, calidad))
         actualizar_monitoreo(args.salida, registro)
     except (OSError, ValueError) as error:
         parser.exit(1, f"Error de monitoreo: {error}\n")

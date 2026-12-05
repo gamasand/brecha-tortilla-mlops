@@ -9,7 +9,8 @@ from platform import python_version
 import subprocess
 
 from .entrada import cargar_serie, fecha_iso, huella_hex
-from .pronostico import pronosticar_mes
+from .modelos import MEDIANAS
+from .pronostico import CANDIDATO, pronosticar_mes
 from .publicacion import publicar_pronostico, registrar_fallo
 
 
@@ -52,6 +53,7 @@ def main() -> None:
     parser.add_argument("--csv", type=Path, default=Path("data/tortilla_prices.csv"))
     parser.add_argument("--corte", type=fecha_iso, required=True, help="Último día de datos incluido.")
     parser.add_argument("--sha256-esperado", type=huella_hex, help="Huella esperada del CSV de entrada.")
+    parser.add_argument("--candidato", choices=MEDIANAS, default=CANDIDATO, help="Variante de mediana amortiguada.")
     parser.add_argument("--salida", type=Path, default=Path("models"), help="Carpeta de versiones.")
     args = parser.parse_args()
 
@@ -61,7 +63,9 @@ def main() -> None:
 
     try:
         serie, _, calidad = cargar_serie(args.csv, args.corte, args.sha256_esperado)
-        resultado = pronosticar_mes(serie, args.corte, date.fromisoformat(calidad["fecha_maxima"]))
+        resultado = pronosticar_mes(
+            serie, args.corte, date.fromisoformat(calidad["fecha_maxima"]), candidato=args.candidato
+        )
         contenido = {
             "version_esquema": 1,
             "fecha_corte": args.corte.isoformat(),

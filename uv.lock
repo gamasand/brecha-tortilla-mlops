@@ -195,6 +195,7 @@ dependencies = [
 [package.dev-dependencies]
 app = [
     { name = "dash" },
+    { name = "flask" },
     { name = "plotly" },
     { name = "waitress" },
 ]
@@ -218,6 +219,7 @@ requires-dist = [
 [package.metadata.requires-dev]
 app = [
     { name = "dash", specifier = "==3.4.0" },
+    { name = "flask", specifier = "==3.1.3" },
     { name = "plotly", specifier = "==6.5.2" },
     { name = "waitress", specifier = "==3.0.2" },
 ]
