@@ -94,7 +94,16 @@ Abre [`nb/proyectortillas.ipynb`](nb/proyectortillas.ipynb). La libreta lee el C
 
 ## 3. Experimentación y entrenamiento
 
-La persistencia usa la última brecha observada. Se comparó con la regresión lineal de la libreta, tres factores de amortiguación para la mediana de cambios mensuales, Ridge y gradient boosting por histogramas. Ridge y boosting estiman cuánto cambia la brecha respecto al mes anterior. Los factores de amortiguación comparados fueron 0.25, 0.50 y 0.75. Los parámetros de Ridge y boosting están fijados en [`modelos.py`](src/brecha_tortilla_mlops/modelos.py).
+### Glosario
+
+| Término | Qué significa en el tablero |
+| --- | --- |
+| Brecha de precios | Precio en tortillería menos precio en autoservicio, en MXN por kilo. Se toma la mediana por localidad y luego la mediana entre localidades. |
+| Persistencia | Pronostica que la brecha del mes siguiente será igual a la del último mes cerrado. Si marzo cerró en 10.90 MXN/kg, pronostica 10.90 para abril. |
+| Mediana amortiguada | A la última brecha le suma una fracción de la mediana de los cambios mensuales de los últimos doce meses. Con una mediana de cambios de 0.055 MXN/kg y factor 0.50, suma 0.0275 al 10.90 de marzo y pronostica 10.9275 para abril. |
+| Error absoluto | Distancia entre el pronóstico y la brecha observada del mismo mes. En el tablero se calcula cuando hay un cierre con datos suficientes. |
+
+Se comparó la persistencia con la regresión lineal de la libreta, tres factores de amortiguación para la mediana de cambios mensuales, Ridge y gradient boosting por histogramas. Ridge y boosting estiman cuánto cambia la brecha respecto al mes anterior. Los factores de amortiguación comparados fueron 0.25, 0.50 y 0.75. Los parámetros de Ridge y boosting están fijados en [`modelos.py`](src/brecha_tortilla_mlops/modelos.py).
 
 Con la serie y el informe de calidad generados, ejecuta la evaluación desde la raíz del proyecto.
 
@@ -192,6 +201,14 @@ Abre el [tablero de la brecha de precios](http://127.0.0.1:8050). El corte prede
 En **Simular un periodo**, elige el primer y el último mes de la ventana y pulsa **Calcular pronóstico**. La ventana incluye ambos extremos y el objetivo siempre es el siguiente mes calendario. El candidato necesita al menos seis cambios válidos entre meses consecutivos dentro de los últimos doce meses. Con el último mes fijo, la persistencia repite ese valor. El inicio altera el cálculo de la candidata si recorta alguno de los doce cambios recientes. Los meses previos a esa ventana amplían el contexto visible en la gráfica. El tablero calcula los errores con la observación si el mes objetivo cumple el cierre y tiene una brecha válida. Los meses incompletos quedan pendientes. La simulación usa `serie_mensual.csv` y su `calidad.json`. Compose los prepara a partir del CSV original al arrancar. La simulación se consulta aparte de la versión publicada.
 
 Para cambiar el puerto en Git Bash, usa `PUERTO_TABLERO=8052 docker compose up --build --detach --wait`. Las variables `CORTE` y `CORTE_OBSERVACION` reciben fechas `AAAA-MM-DD`.
+
+En **Pronóstico publicado**, `CORTE` determina la emisión que se publica y `CORTE_OBSERVACION` hasta qué fecha buscar su resultado. Con los cortes predeterminados, el objetivo es abril de 2026 y el CSV solo aporta datos hasta el 17 de abril. Por eso sigue pendiente. Mover la fecha de observación al 30 de abril requiere una instantánea con registros suficientes para confirmar el cierre. Los selectores de **Simular un periodo** se aplican a la simulación.
+
+Para ver una emisión publicada con su resultado, arranca Compose con febrero como corte del pronóstico y marzo como corte de observación. Al recargar el tablero, marzo muestra 10.90 MXN/kg junto con ambos errores.
+
+```bash
+CORTE=2026-02-28 CORTE_OBSERVACION=2026-03-31 docker compose up --build --detach --wait
+```
 
 ```bash
 docker compose logs pronosticar dashboard

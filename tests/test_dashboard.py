@@ -88,6 +88,14 @@ class DashboardTest(unittest.TestCase):
         with cliente.get("/assets/dashboard.css") as recurso:
             self.assertEqual(recurso.status_code, 200)
             self.assertIn("border-radius: 50%", recurso.get_data(as_text=True))
+        for imagen, tipo in (
+            ("tortilla-amarilla.png", "image/png"),
+            ("tortilla-verde.jpg", "image/jpeg"),
+            ("tortilla-azul.png", "image/png"),
+        ):
+            with self.subTest(imagen=imagen), cliente.get(f"/assets/{imagen}") as recurso:
+                self.assertEqual(recurso.status_code, 200)
+                self.assertEqual(recurso.mimetype, tipo)
         self.assertEqual(cliente.get("/healthz").get_json(), {"estado": "ok"})
         contenido = self.contenido(cliente)
         for texto in ("Persistencia", "Mediana amortiguada", "Abr 2026", "31 mar 2026",
@@ -95,8 +103,12 @@ class DashboardTest(unittest.TestCase):
             with self.subTest(texto=texto):
                 self.assertIn(texto, contenido)
         self.assertNotIn("Error absoluto", contenido)
-        self.assertIn("aaaaaaaaaaaa…", contenido)
+        for caracter in ("a", "b"):
+            self.assertNotIn(caracter * 12 + "…", contenido)
+            self.assertEqual(contenido.count(caracter * 64), 1)
+        self.assertNotIn('"open": true', contenido)
         self.assertIn("Ver huellas completas", contenido)
+        self.assertIn("Elaborado por Oscar Gamaliel Sandoval Robles", contenido)
 
     def test_salud_revalida_el_pronostico_al_leerlo(self):
         cliente = self.cliente()
@@ -148,7 +160,10 @@ class DashboardTest(unittest.TestCase):
                     "fecha_maxima": ultima,
                     "sha256_serie_mensual": digest,
                 }), encoding="utf-8")
-                self.assertIn(esperado, self.contenido(cliente))
+                contenido = self.contenido(cliente)
+                self.assertIn(esperado, contenido)
+                if ultima == "2026-04-17":
+                    self.assertIn("La fuente llega al 17 abr 2026", contenido)
                 self.assertEqual(cliente.get("/healthz").status_code, 200)
 
     def test_simula_el_mes_siguiente_y_no_cambia_el_pronostico_publicado(self):

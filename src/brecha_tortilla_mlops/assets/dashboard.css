@@ -23,7 +23,25 @@ a:focus-visible, button:focus-visible, summary:focus-visible {
     padding: clamp(24px, 4.5vw, 58px) clamp(16px, 3.5vw, 42px) 24px;
 }
 
-.encabezado { border-top: 4px solid #b77828; padding: 20px 0 24px; }
+.encabezado {
+    position: relative;
+    isolation: isolate;
+    border-top: 4px solid #b77828;
+    padding: 20px 0 24px;
+}
+
+.encabezado::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    top: 4px;
+    right: 0;
+    bottom: 0;
+    width: 20%;
+    background: url("tortilla-amarilla.png") right center / contain no-repeat;
+    opacity: .25;
+    pointer-events: none;
+}
 
 .encabezado h1 {
     font-family: Georgia, "Times New Roman", serif;
@@ -101,11 +119,37 @@ a:focus-visible, button:focus-visible, summary:focus-visible {
 }
 
 .metrica { min-width: 0; text-align: center; }
-.metrica.principal { --circulo-fondo: #e0efe5; --circulo-borde: #77a08c; --circulo-letra: #034f41; }
-.metrica.candidato { --circulo-fondo: #f6e8d3; --circulo-borde: #bc9062; --circulo-letra: #82431d; }
-.metrica.observada { --circulo-fondo: #eee7f0; --circulo-borde: #ae9abb; --circulo-letra: #60447a; }
+.metrica.principal {
+    --circulo-fondo: #f8eac0;
+    --circulo-borde: #ba974f;
+    --circulo-letra: #59400a;
+    --textura: url("tortilla-amarilla.png");
+    --textura-tamano: 205% auto;
+    --textura-posicion: 52% 37%;
+}
+
+.metrica.candidato {
+    --circulo-fondo: #e0eee1;
+    --circulo-borde: #79a184;
+    --circulo-letra: #124d37;
+    --textura: url("tortilla-verde.jpg");
+    --textura-tamano: 500% auto;
+    --textura-posicion: 52% 48%;
+}
+
+.metrica.observada {
+    --circulo-fondo: #e0edf5;
+    --circulo-borde: #82a3ba;
+    --circulo-letra: #184b6d;
+    --textura: url("tortilla-azul.png");
+    --textura-tamano: 700% auto;
+    --textura-posicion: 50% 22%;
+}
 
 .disco {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
     width: min(100%, clamp(86px, 15vw, 123px));
     aspect-ratio: 1;
     display: grid;
@@ -115,6 +159,18 @@ a:focus-visible, button:focus-visible, summary:focus-visible {
     background: var(--circulo-fondo);
     border: 1.5px solid var(--circulo-borde);
     border-radius: 50%;
+}
+
+.disco::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    background: var(--textura) var(--textura-posicion) / var(--textura-tamano) no-repeat;
+    filter: grayscale(1);
+    mix-blend-mode: multiply;
+    opacity: .17;
+    pointer-events: none;
 }
 
 .publicado .disco { width: min(100%, clamp(79px, 13vw, 105px)); }
@@ -147,7 +203,32 @@ a:focus-visible, button:focus-visible, summary:focus-visible {
 .ficha details dl div { display: block; }
 .huella { color: #28483d; overflow-wrap: anywhere; font-size: .73rem; line-height: 1.45; font-weight: 470; }
 
-footer { display: flex; flex-wrap: wrap; gap: 5px 13px; padding: 16px 0 0; color: var(--secundario); font-size: .85rem; }
+footer {
+    position: relative;
+    isolation: isolate;
+    min-height: 62px;
+    padding: 16px clamp(66px, 13vw, 96px) 0 0;
+    color: var(--secundario);
+    font-size: .85rem;
+}
+
+footer::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 6px 0 0 auto;
+    width: clamp(66px, 13vw, 96px);
+    background: url("tortilla-amarilla.png") right center / contain no-repeat;
+    opacity: .28;
+    pointer-events: none;
+}
+
+.fuentes { display: flex; flex-wrap: wrap; gap: 5px 13px; }
+.autor { margin: 7px 0 0; }
+
+@media (max-width: 900px) {
+    .encabezado::after { display: none; }
+}
 
 @media (max-width: 540px) {
     .controles { grid-template-columns: repeat(2, minmax(0, 1fr)); }

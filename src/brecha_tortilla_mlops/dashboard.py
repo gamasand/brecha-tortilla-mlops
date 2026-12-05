@@ -25,7 +25,7 @@ MESES = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "
 ROLES = ("principal", "candidato")
 NOMBRES = {"persistencia": "Persistencia", "mediana_12": "Mediana amortiguada"}
 DETALLES = {"persistencia": "Último mes cerrado", "mediana_12": "Mediana de los cambios recientes"}
-COLORES = {"principal": "#006b59", "candidato": "#a34b16"}
+COLORES = {"principal": "#94670d", "candidato": "#00734f", "observada": "#225f87"}
 
 
 def _numero(valor) -> float:
@@ -161,7 +161,7 @@ def _grafica(datos: dict, observaciones: dict[str, float], inicio: str) -> go.Fi
         figura.add_trace(go.Scatter(
             x=[f"{objetivo}-01"], y=[datos["observado_mxn_kg"]], name="Observado al cierre",
             mode="markers", cliponaxis=False,
-            marker={"color": "#705197", "size": 20, "symbol": "square-open"},
+            marker={"color": COLORES["observada"], "size": 20, "symbol": "square-open"},
             hovertemplate="%{y:.4f} MXN/kg<extra>Observado al cierre</extra>",
         ))
     salto = max(1, (len(historia) + 3) // 4)
@@ -221,17 +221,13 @@ def _ficha(datos: dict) -> html.Div:
         ("Versión publicada", datos["id_version"]),
         ("SHA-256 del CSV", str(procedencia.get("sha256_csv") or "Sin registro")),
     )
-    breves = [(etiqueta, f"{valor[:12]}…" if len(valor) > 12 else valor) for etiqueta, valor in huellas]
     return html.Div([
         html.Dl([html.Div([html.Dt(campo), html.Dd(str(valor))]) for campo, valor in campos]),
-        html.Div([
-            html.Dl([html.Div([html.Dt(campo), html.Dd(html.Code(valor))]) for campo, valor in breves]),
-            html.Details([
-                html.Summary("Ver huellas completas"),
-                html.Dl([
-                    html.Div([html.Dt(campo), html.Dd(html.Code(valor, className="huella"))])
-                    for campo, valor in huellas
-                ]),
+        html.Details([
+            html.Summary("Ver huellas completas"),
+            html.Dl([
+                html.Div([html.Dt(campo), html.Dd(html.Code(valor, className="huella"))])
+                for campo, valor in huellas
             ]),
         ]),
     ], className="ficha")
@@ -314,7 +310,23 @@ def _seccion_simulacion(
     ], id="simulacion", className="panel simulador")
 
 
-def _seccion_publicada(datos: dict | None, observaciones: dict[str, float]) -> html.Section:
+def _motivo_publicado(mes: str, calidad: dict | None) -> str | None:
+    if calidad is None:
+        return None
+    inicio = _mes_valido(mes)
+    fin = inicio.replace(day=monthrange(inicio.year, inicio.month)[1])
+    ultima = date.fromisoformat(calidad["fecha_maxima"])
+    corte = date.fromisoformat(calidad["fecha_corte"])
+    if (fin - ultima).days > TOLERANCIA_CIERRE_DIAS:
+        return f"La fuente llega al {_etiqueta_fecha(calidad['fecha_maxima'])}. Falta confirmar el cierre."
+    if corte < fin:
+        return f"El corte del {_etiqueta_fecha(calidad['fecha_corte'])} es anterior al cierre del mes."
+    return None
+
+
+def _seccion_publicada(
+    datos: dict | None, observaciones: dict[str, float], calidad: dict | None,
+) -> html.Section:
     titulo = html.H2("Pronóstico publicado")
     if datos is None:
         return html.Section([
@@ -328,10 +340,13 @@ def _seccion_publicada(datos: dict | None, observaciones: dict[str, float]) -> h
     registrado = datos.get("registrado_utc")
     if isinstance(registrado, str) and registrado[:7] > mes:
         contexto.insert(0, html.Span("Demostración histórica", className="contexto"))
+    observado = observaciones.get(mes)
+    if observado is None:
+        datos = {**datos, "motivo": _motivo_publicado(mes, calidad)}
     return html.Section([
         titulo,
         html.Div(contexto, className="contexto-linea"),
-        html.Div(_metricas(datos, observaciones.get(mes)), className="metricas"),
+        html.Div(_metricas(datos, observado), className="metricas"),
         _ficha(datos),
     ], id="publicado", className="panel publicado")
 
@@ -349,11 +364,14 @@ def _contenido(
             ], **{"aria-label": "Contenido del tablero"}),
         ], className="encabezado"),
         _seccion_simulacion(observaciones, mensual, calidad),
-        _seccion_publicada(datos, observaciones),
+        _seccion_publicada(datos, observaciones, calidad),
         html.Footer([
-            html.Span("Fuente de precios"),
-            html.A("SNIIM", href="https://www.economia-sniim.gob.mx/tortilla.asp"),
-            html.A("Conjunto en Kaggle", href="https://www.kaggle.com/datasets/richave/tortilla-prices-in-mexico/data"),
+            html.Div([
+                html.Span("Fuente de precios"),
+                html.A("SNIIM", href="https://www.economia-sniim.gob.mx/tortilla.asp"),
+                html.A("Conjunto en Kaggle", href="https://www.kaggle.com/datasets/richave/tortilla-prices-in-mexico/data"),
+            ], className="fuentes"),
+            html.P("Elaborado por Oscar Gamaliel Sandoval Robles", className="autor"),
         ]),
     ], className="tablero")
 
