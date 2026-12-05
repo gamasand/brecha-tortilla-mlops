@@ -21,7 +21,8 @@ brecha-tortilla-mlops/
 │   └── predicciones_modelos.csv        # Pronóstico y error de cada modelo por mes
 ├── models/                             # Versiones locales de los pronósticos
 │   ├── actual.json                     # Último pronóstico publicado
-│   └── <id_version>.json               # Archivo de cada versión
+│   ├── <id_version>.json               # Archivo de cada versión
+│   └── monitoreo.json                  # Historial de observaciones y errores
 ├── nb/
 │   └── proyectortillas.ipynb           # Libreta del análisis original
 ├── src/brecha_tortilla_mlops/
@@ -30,7 +31,8 @@ brecha-tortilla-mlops/
 │   ├── modelos.py                      # Predictores y modelos a un mes
 │   ├── evaluacion.py                   # Evaluación cronológica y selección
 │   ├── pronostico.py                   # Pronóstico operativo a un mes
-│   └── dashboard.py                    # Tablero de Dash
+│   ├── dashboard.py                    # Tablero de Dash
+│   └── monitoreo.py                    # Comparación con el mes observado
 └── tests/                              # Casos sintéticos y cotejo con la libreta
 ```
 
@@ -47,7 +49,7 @@ brecha-tortilla-mlops/
 3. Ejecuta la preparación con el corte inclusivo y la huella de la instantánea original.
 
    ```bash
-   uv run --locked preparar-datos --csv data/tortilla_prices.csv --corte 2026-04-17 --sha256-esperado a172a7197ced61e265259e22c1e0af35d21c2b33ec1421d4a6646e9a0c7d6843
+   uv run --locked python -m brecha_tortilla_mlops.cli --csv data/tortilla_prices.csv --corte 2026-04-17 --sha256-esperado a172a7197ced61e265259e22c1e0af35d21c2b33ec1421d4a6646e9a0c7d6843
    ```
 
    El comando imprime el total de pares y guarda ambos resultados directamente en `data/`. Para una instantánea distinta, usa su huella o deja que el comando la registre sin compararla. Con `--salida` puedes guardar otra corrida en la carpeta que elijas.
@@ -100,7 +102,7 @@ Abre [`nb/proyectortillas.ipynb`](nb/proyectortillas.ipynb). La libreta lee el C
 Con la serie y el informe de calidad de la etapa 1, ejecuta el siguiente comando desde la raíz del proyecto.
 
 ```bash
-uv run --locked evaluar-modelos
+uv run --locked python -m brecha_tortilla_mlops.cli_evaluacion
 ```
 
 El comando coteja la huella de la serie con `calidad.json` y guarda en `data/` el MAE sin redondear, las fechas, la configuración de los candidatos y sus pronósticos por mes. Cada pronóstico usa la información disponible hasta el mes anterior.
@@ -128,7 +130,7 @@ El error se mide en MXN/kg. La mediana amortiguada se eligió entre los factores
 Ejecuta una simulación retrospectiva al cierre de marzo de 2026. El comando prepara en memoria la serie para ese corte y deja en su sitio los resultados de las etapas 1 y 2.
 
 ```bash
-uv run --locked generar-pronostico --corte 2026-03-31 --sha256-esperado a172a7197ced61e265259e22c1e0af35d21c2b33ec1421d4a6646e9a0c7d6843
+uv run --locked python -m brecha_tortilla_mlops.cli_pronostico --corte 2026-03-31 --sha256-esperado a172a7197ced61e265259e22c1e0af35d21c2b33ec1421d4a6646e9a0c7d6843
 ```
 
 El mes objetivo es **abril de 2026**. El resultado esperado es **10.9000 MXN/kg** con persistencia y **10.9275 MXN/kg** con la mediana amortiguada. La serie del corte termina con observaciones del 30 de marzo y marzo aporta 54 lugares y 648 pares. Se excluyen las 756 filas de abril del cálculo.
@@ -159,6 +161,33 @@ docker compose down
 
 Las versiones de Docker se conservan en el volumen al detener los servicios. GitHub Actions construye la imagen, corre las pruebas y verifica el arranque con datos sintéticos en cada push y pull request.
 
+## 5. Monitorear un pronóstico publicado
+
+Reproduce una corrida histórica para marzo de 2026. El primer comando usa datos hasta febrero y guarda el pronóstico de la demostración. El segundo consulta ese pronóstico mientras marzo todavía está pendiente y el tercero incorpora la observación del mes cerrado.
+
+```bash
+uv run --locked python -m brecha_tortilla_mlops.cli_pronostico --corte 2026-02-28 --salida models/demo-marzo
+uv run --locked python -m brecha_tortilla_mlops.cli_monitoreo --pronostico models/demo-marzo/actual.json --corte 2026-02-28
+uv run --locked python -m brecha_tortilla_mlops.cli_monitoreo --pronostico models/demo-marzo/actual.json --corte 2026-03-31
+```
+
+Marzo cerró con **10.9000 MXN/kg** en 54 localidades y 648 pares. El seguimiento usa los pronósticos guardados.
+
+| Modelo | Pronóstico (MXN/kg) | Error absoluto (MXN/kg) |
+| --- | ---: | ---: |
+| Persistencia | 10.8300 | 0.0700 |
+| Mediana amortiguada | 10.8581 | 0.0419 |
+
+Para consultar el estado de abril con el pronóstico vigente de la etapa 3, ejecuta el comando siguiente. La fuente llega al 17 de abril. El mes aún queda pendiente y sus 327 pares se registran como cobertura parcial.
+
+```bash
+uv run --locked python -m brecha_tortilla_mlops.cli_monitoreo --corte 2026-04-17
+```
+
+`models/monitoreo.json` conserva los cortes, las versiones, las huellas, los valores observados y los errores por método. Una consulta repetida con el mismo pronóstico y la misma observación conserva el registro original. El cierre requiere que la fuente alcance los últimos siete días del mes o una fecha posterior.
+
+El aviso de cobertura señala una caída por debajo del 75 % de la mediana de los meses cerrados recientes comparables. El historial registra la última fecha de la fuente, las combinaciones sin par y los precios faltantes al corte. Con tres meses prospectivos puntuados calcula el MAE reciente. Tras 12 meses prospectivos corresponde revisar la cobertura y el MAE de ambos métodos antes de decidir si conviene cambiar la configuración. Esta reconstrucción de marzo queda identificada como retrospectiva.
+
 ## Etapas de la entrega
 
 | Etapa | Evidencia |
@@ -167,5 +196,5 @@ Las versiones de Docker se conservan en el volumen al detener los servicios. Git
 | 2. Entrenamiento y evaluación | Validación cronológica reproducible, pronósticos por mes y selección del candidato con una referencia histórica común. |
 | 3. Versionado | Pronósticos archivados por versión, trazabilidad de la corrida y publicación del último resultado válido. |
 | 4. Despliegue y automatización | Dash en Docker Compose, prueba de arranque desde un clon limpio y GitHub Actions. |
-| 5. Monitoreo | Pronósticos archivados antes de observar el mes objetivo y errores calculados al llegar el dato, junto con indicadores de cobertura. |
+| 5. Monitoreo | Simulación de pronóstico pendiente y evaluado, junto con historial de cobertura y MAE prospectivo. |
 | 6. Entrega | Repositorio accesible al docente, artículo en Medium y evidencia de reproducción y despliegue. |

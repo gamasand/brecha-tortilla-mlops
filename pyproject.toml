@@ -10,6 +10,7 @@ preparar-datos = "brecha_tortilla_mlops.cli:main"
 evaluar-modelos = "brecha_tortilla_mlops.cli_evaluacion:main"
 generar-pronostico = "brecha_tortilla_mlops.cli_pronostico:main"
 servir-tablero = "brecha_tortilla_mlops.dashboard:main"
+monitorear-pronostico = "brecha_tortilla_mlops.cli_monitoreo:main"
 
 [dependency-groups]
 app = [

@@ -12,6 +12,31 @@ def _serializar(contenido: dict) -> bytes:
     return (texto + "\n").encode("utf-8")
 
 
+def _validar_version(artefacto: bytes) -> dict:
+    registrado = json.loads(artefacto)
+    if not isinstance(registrado, dict):
+        raise ValueError("El pronóstico archivado debe ser un objeto JSON.")
+    try:
+        fecha_registro = datetime.fromisoformat(registrado["registrado_utc"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError("Falta una fecha de registro válida en el pronóstico.") from error
+    if fecha_registro.utcoffset() is None:
+        raise ValueError("La fecha de registro del pronóstico requiere una zona horaria.")
+    original = {
+        clave: valor for clave, valor in registrado.items()
+        if clave not in {"id_version", "registrado_utc"}
+    }
+    if registrado.get("id_version") != sha256(_serializar(original)).hexdigest():
+        raise ValueError("La huella de la versión no coincide con el pronóstico archivado.")
+    return registrado
+
+
+def leer_pronostico_versionado(ruta: Path) -> tuple[dict, str]:
+    """Lee una versión verificable y la huella del archivo completo."""
+    artefacto = ruta.read_bytes()
+    return _validar_version(artefacto), sha256(artefacto).hexdigest()
+
+
 def publicar_pronostico(destino: Path, contenido: dict) -> dict:
     """Conserva una versión por contenido y actualiza actual.json al final."""
     if {"id_version", "registrado_utc"}.intersection(contenido):
@@ -31,19 +56,8 @@ def publicar_pronostico(destino: Path, contenido: dict) -> dict:
             nueva_version = not archivo.exists()
             if not nueva_version:
                 artefacto = archivo.read_bytes()
-                registrado = json.loads(artefacto)
-                if not isinstance(registrado, dict):
-                    raise ValueError(f"La versión archivada {identificador} está dañada.")
-                id_archivado = registrado.get("id_version")
-                fecha_registro = registrado.get("registrado_utc")
-                original = {
-                    clave: valor for clave, valor in registrado.items()
-                    if clave not in {"id_version", "registrado_utc"}
-                }
-                if (
-                    id_archivado != identificador or not isinstance(fecha_registro, str)
-                    or sha256(_serializar(original)).hexdigest() != identificador
-                ):
+                registrado = _validar_version(artefacto)
+                if registrado["id_version"] != identificador:
                     raise ValueError(f"La versión archivada {identificador} está dañada.")
             else:
                 registrado = {
