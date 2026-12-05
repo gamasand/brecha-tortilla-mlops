@@ -4,6 +4,8 @@ Al cerrar un mes, ¿cuál será la brecha mediana entre el precio de la tortilla
 
 Este proyecto adapta el análisis de [`proyectortillas.ipynb`](nb/proyectortillas.ipynb) a un flujo reproducible. La estructura sigue Cookiecutter Data Science con el paquete bajo `src/`, como en el curso. [Cookiecutter Data Science](https://cookiecutter-data-science.drivendata.org/).
 
+El artículo [¿Dónde compras tus tortillas?](https://medium.com/@GamaSand/d%C3%B3nde-compras-tus-tortillas-291e5b8f47fd) reúne los resultados del análisis y muestra cómo reproducir el pronóstico y el tablero.
+
 ## 1. Definición del problema y diseño
 
 El usuario previsto es un analista de un observatorio o programa de seguimiento de precios. Al cierre de cada mes, consulta la brecha esperada para el siguiente, identifica cuántas localidades y pares de precios respaldan el dato y revisa el error cuando llega el mes observado. Puede elegir una ventana histórica para estudiar cómo funcionan ambos métodos en periodos con cambios distintos. La brecha representa a las localidades cubiertas por la fuente en cada mes.
